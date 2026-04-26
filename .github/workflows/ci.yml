@@ -1,0 +1,126 @@
+name: Chatteris CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [staging, main]
+
+jobs:
+
+  lint-python:
+    name: Python lint (flake8)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install flake8
+        run: pip install flake8
+
+      - name: Run flake8
+        run: flake8 . --config=.flake8
+
+  lint-frontend:
+    name: Frontend lint (eslint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: cd client && yarn install
+
+      - name: Run eslint
+        run: cd client && yarn lint --if-present
+
+  test:
+    name: Python tests (pytest + Redis)
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip setuptools wheel
+          grep -v "autopep8" requirements.txt > requirements_fixed.txt
+          pip install -r requirements_fixed.txt
+          pip install pytest pytest-cov
+
+      - name: Run tests with coverage
+        env:
+          REDIS_ENDPOINT_URL: 127.0.0.1:6379
+          REDIS_PASSWORD: ""
+          SECRET_KEY: test-secret-key-for-ci
+        run: |
+          pytest --cov=chat --cov-report=term-missing --cov-fail-under=30
+
+  build-frontend:
+    name: Build React frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node 18
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install and build
+        run: |
+          cd client
+          yarn install
+          yarn build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: react-build
+          path: client/build/
+
+  security:
+    name: Security scan (Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Bandit
+        run: pip install bandit
+
+      - name: Run Bandit
+        run: bandit -r chat/ -x venv,client --severity-level medium
